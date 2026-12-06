@@ -9,6 +9,7 @@
 #include "eventOS_scheduler.h"
 #include "event_loop.h"
 #include "mbed_trace.h"
+#include "zephyr_port.h"
 #include "net_interface.h"
 #include "ns_types.h"
 #include "nsdynmemLIB.h"
@@ -86,14 +87,20 @@ void app_socket_callback(void *cb_data)
         if (len > 0)
         {
             rx_buf[len] = '\0';
-            printk("[%s] Recu de [", APP_ROLE_STR);
+            printk("[%s] RECU UDP DE [", APP_ROLE_STR);
             for (int i = 0; i < 16; i++)
             {
                 printk("%02x", src_addr.address[i]);
                 if (i % 2 == 1 && i < 15)
                     printk(":");
             }
-            printk("]:%d -> %s", src_addr.identifier, rx_buf);
+            printk("]:%d -> %s\n", src_addr.identifier, rx_buf);
+
+            // Renvoyer un ACK au noeud pour valider le flux bidirectionnel
+            char ack_msg[64];
+            int ack_len = snprintk(ack_msg, sizeof(ack_msg), "ACK BR: Recu '%s'", rx_buf);
+            socket_sendto(cb->socket_id, &src_addr, ack_msg, ack_len);
+            printk("[%s] Reponse ACK envoyee a l'expediteur !\n", APP_ROLE_STR);
         }
     }
     else if (cb->event_type == SOCKET_TX_FAIL)
@@ -155,6 +162,11 @@ void app_tasklet_handler(arm_event_s *event)
         // 5. Configurer le domaine reglementaire (Europe Sub-GHz, 50kbps mode 1a)
         int8_t ws_domain = ws_management_regulatory_domain_set(nwk_interface_id, REG_DOMAIN_EU, 2, OPERATING_MODE_1a);
         printk("[%s] ws_management_regulatory_domain_set: %d\n", APP_ROLE_STR, ws_domain);
+
+        // Petit reseau : timings Trickle/discovery courts (MEDIUM imposait
+        // 389-677 s d'attente avant la selection du parent)
+        int ws_size = ws_management_network_size_set(nwk_interface_id, NETWORK_SIZE_SMALL);
+        printk("[%s] ws_management_network_size_set(SMALL): %d\n", APP_ROLE_STR, ws_size);
 
         // Restreindre le masque de canaux au canal 0 uniquement pour correspondre au pilote CC1352
         uint32_t channel_mask[8] = {0};
@@ -277,19 +289,12 @@ static int8_t setup_dummy_backbone_interface(void)
     return backbone_id;
 }
 
-static void trace_printer(const char *str)
-{
-
-    printk("%s\n", str);
-}
-
 int main(void)
 {
     printk("\n--- NANOSTACK DIRECT RADIO BRIDGE TEST APPLICATION (%s) ---\n", APP_ROLE_STR);
 
-    mbed_trace_init();
-    mbed_trace_print_function_set(trace_printer);
-    mbed_trace_config_set(TRACE_ACTIVE_LEVEL_ALL | TRACE_MODE_COLOR);
+    /* Nanostack traces go to the Zephyr log (CONFIG_NANOSTACK_LOG_LEVEL) */
+    nanostack_trace_init();
 
     ns_dyn_mem_init(ns_heap, sizeof(ns_heap), NULL, NULL);
     eventOS_scheduler_init();

@@ -9,6 +9,7 @@
 #include "eventOS_scheduler.h"
 #include "event_loop.h"
 #include "mbed_trace.h"
+#include "zephyr_port.h"
 #include "net_interface.h"
 #include "ns_types.h"
 #include "nsdynmemLIB.h"
@@ -26,10 +27,6 @@ static uint32_t send_counter = 0;
 static bool bootstrap_ready = false;
 
 #define UDP_PORT 12345
-
-static const uint8_t BR_UNICAST_ADDR[16] = {
-    0xfd, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0xff, 0xfe, 0x00, 0x00, 0x01};
 
 // Traduit un code d'evenement Nanostack en chaine de caracteres lisible
 static const char *nwk_status_str(arm_nwk_interface_status_type_e status)
@@ -78,6 +75,31 @@ static void print_interface_addresses(int8_t interface_id)
 
 void app_socket_callback(void *cb_data)
 {
+    socket_callback_t *cb = (socket_callback_t *)cb_data;
+
+    if (cb->event_type == SOCKET_DATA)
+    {
+        uint8_t rx_buf[128];
+        ns_address_t src_addr;
+
+        int16_t len = socket_recvfrom(cb->socket_id, rx_buf, sizeof(rx_buf) - 1, 0, &src_addr);
+        if (len > 0)
+        {
+            rx_buf[len] = '\0';
+            printk("[%s] RECU REPONSE DE [", APP_ROLE_STR);
+            for (int i = 0; i < 16; i++)
+            {
+                printk("%02x", src_addr.address[i]);
+                if (i % 2 == 1 && i < 15)
+                    printk(":");
+            }
+            printk("]:%d -> %s\n", src_addr.identifier, rx_buf);
+        }
+    }
+    else if (cb->event_type == SOCKET_TX_FAIL)
+    {
+        printk("[%s] Echec de l'envoi UDP (SOCKET_TX_FAIL)\n", APP_ROLE_STR);
+    }
 }
 
 void app_tasklet_handler(arm_event_s *event)
@@ -134,13 +156,18 @@ void app_tasklet_handler(arm_event_s *event)
         int8_t ws_domain = ws_management_regulatory_domain_set(nwk_interface_id, REG_DOMAIN_EU, 2, OPERATING_MODE_1a);
         printk("[%s] ws_management_regulatory_domain_set: %d\n", APP_ROLE_STR, ws_domain);
 
+        // Petit reseau : timings Trickle/discovery courts (MEDIUM imposait
+        // 389-677 s d'attente avant la selection du parent)
+        int ws_size = ws_management_network_size_set(nwk_interface_id, NETWORK_SIZE_SMALL);
+        printk("[%s] ws_management_network_size_set(SMALL): %d\n", APP_ROLE_STR, ws_size);
+
         // Restreindre le masque de canaux au canal 0 uniquement pour correspondre au pilote CC1352
         uint32_t channel_mask[8] = {0};
         channel_mask[0] = 1; // Bit 0 à 1 (seul le canal 0 est autorisé)
         int8_t ws_mask = ws_management_channel_mask_set(nwk_interface_id, channel_mask);
         printk("[%s] ws_management_channel_mask_set: %d\n", APP_ROLE_STR, ws_mask);
 
-        // Configurer les fonctions de cana*/l unicast et broadcast en mode fixe (Fixed Channel 0)
+        // Configurer les fonctions de canal unicast et broadcast en mode fixe (Fixed Channel 0)
         int8_t ws_uc_fhss = ws_management_fhss_unicast_channel_function_configure(nwk_interface_id, 0, 0, 0);
         printk("[%s] ws_management_fhss_unicast_channel_function_configure: %d\n", APP_ROLE_STR, ws_uc_fhss);
 
@@ -199,53 +226,53 @@ void app_tasklet_handler(arm_event_s *event)
     }
     else if (event->event_type == 102)
     {
-        /*
-        if (bootstrap_ready)
+        ws_stack_info_t info;
+        bool have_info = ws_stack_info_get(nwk_interface_id, &info) == 0;
+
+        // Tant que le join Wi-SUN n'est pas termine (etat 5), afficher l'etat
+        if (!bootstrap_ready || !have_info)
         {
-            send_counter++;
+            printk("[%s] Join Wi-SUN en cours : etat %u/5\n", APP_ROLE_STR,
+                   have_info ? info.join_state : 0);
+            eventOS_event_timer_request(1, 102, app_tasklet_id, 3000);
+            return;
+        }
 
-            ns_address_t dest_addr;
-            dest_addr.type = ADDRESS_IPV6;
-            dest_addr.identifier = UDP_PORT;
-            memcpy(dest_addr.address, BR_UNICAST_ADDR, 16);
+        send_counter++;
 
-            char send_buf[64];
-            int len = snprintk(send_buf, sizeof(send_buf), "Compteur: %u\n", send_counter);
+        // Le parent (adresse link-local) est le routeur de bordure dans ce
+        // reseau a un saut
+        ns_address_t dest_addr;
+        dest_addr.type = ADDRESS_IPV6;
+        dest_addr.identifier = UDP_PORT;
+        memcpy(dest_addr.address, info.parent, 16);
 
-            if (app_udp_socket >= 0)
+        char send_buf[64];
+        int len = snprintk(send_buf, sizeof(send_buf), "Ping Unicast #%u de Node", send_counter);
+
+        if (app_udp_socket >= 0)
+        {
+            int16_t ret = socket_sendto(app_udp_socket, &dest_addr, send_buf, len);
+            if (ret == 0)
             {
-                int16_t ret = socket_sendto(app_udp_socket, &dest_addr, send_buf, len);
-                if (ret == 0)
-                {
-                    printk("[%s] Compteur %u envoye avec succes au BR (fd00::ff:fe00:1)\n", APP_ROLE_STR, send_counter);
-                }
-                else
-                {
-                    printk("[%s] Erreur socket_sendto: %d\n", APP_ROLE_STR, ret);
-                }
+                printk("[%s] Paquet Unicast UDP #%u envoye vers le BR (parent)\n", APP_ROLE_STR, send_counter);
+            }
+            else
+            {
+                printk("[%s] Erreur socket_sendto Unicast: %d\n", APP_ROLE_STR, ret);
             }
         }
-        else
-        {
-            printk("[%s] Envoi reporte : l'interface n'est pas encore prete (bootstrap en cours...)\n", APP_ROLE_STR);
-        }
-        */
-        eventOS_event_timer_request(1, 102, app_tasklet_id, 2000);
-    }
-}
 
-static void trace_printer(const char *str)
-{
-    printk("%s\n", str);
+        eventOS_event_timer_request(1, 102, app_tasklet_id, 3000);
+    }
 }
 
 int main(void)
 {
     printk("\n--- NANOSTACK DIRECT RADIO BRIDGE TEST APPLICATION (%s) ---\n", APP_ROLE_STR);
 
-    mbed_trace_init();
-    mbed_trace_print_function_set(trace_printer);
-    mbed_trace_config_set(TRACE_ACTIVE_LEVEL_ALL | TRACE_MODE_COLOR);
+    /* Nanostack traces go to the Zephyr log (CONFIG_NANOSTACK_LOG_LEVEL) */
+    nanostack_trace_init();
 
     ns_dyn_mem_init(ns_heap, sizeof(ns_heap), NULL, NULL);
     eventOS_scheduler_init();

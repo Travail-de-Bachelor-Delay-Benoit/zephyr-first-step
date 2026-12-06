@@ -1,0 +1,39 @@
+# West manifest of the Nanostack test applications.
+#
+#   west init -m https://github.com/Travail-de-Bachelor-Delay-Benoit/zephyr-first-step --mr master nanostack-ws
+#   cd nanostack-ws
+#   west update
+#   git -C zephyr apply ../zephyr-first-step/patches/zephyr/*.patch
+#
+# Zephyr is pinned to the revision the applications were validated with.
+
+manifest:
+  remotes:
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+    - name: tb
+      url-base: https://github.com/Travail-de-Bachelor-Delay-Benoit
+
+  projects:
+    - name: zephyr
+      remote: zephyrproject-rtos
+      revision: ccfd5efa09f9fed814c1947edba2739544b3c901
+      import:
+        # Only the modules the three applications need
+        name-allowlist:
+          - cmsis
+          - cmsis_6
+          - hal_stm32
+          - hal_ti
+          - mbedtls
+          - mbedtls-3.6
+          - picolibc
+          - tf-psa-crypto
+
+    - name: zephyr-nanostack
+      remote: tb
+      revision: main
+      path: modules/lib/zephyr-nanostack
+
+  self:
+    path: zephyr-first-step

@@ -8,6 +8,7 @@
 #include "eventOS_scheduler.h"
 #include "event_loop.h"
 #include "mbed_trace.h"
+#include "zephyr_port.h"
 #include "net_interface.h"
 #include "ns_types.h"
 #include "nsdynmemLIB.h"
@@ -138,18 +139,13 @@ void app_tasklet_handler(arm_event_s *event)
     eventOS_event_timer_request(1, 102, app_tasklet_id, 1000);
   }
 }
-static void trace_printer(const char *str)
-{
-  printk("%s\n", str);
-}
 int main(void)
 {
   printk("\n--- INIT STACK ---\n");
   ns_dyn_mem_init(ns_heap, sizeof(ns_heap), NULL, NULL);
 
-  mbed_trace_init();
-  mbed_trace_print_function_set(trace_printer);
-  mbed_trace_config_set(TRACE_ACTIVE_LEVEL_ALL | TRACE_MODE_COLOR);
+  /* Nanostack traces go to the Zephyr log (CONFIG_NANOSTACK_LOG_LEVEL) */
+  nanostack_trace_init();
 
   eventOS_scheduler_init();
 

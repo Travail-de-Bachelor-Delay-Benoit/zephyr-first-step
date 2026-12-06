@@ -1,0 +1,22 @@
+diff --git a/subsys/net/l2/ieee802154/ieee802154.c b/subsys/net/l2/ieee802154/ieee802154.c
+index beaf220d26f..ce4a65f24e1 100644
+--- a/subsys/net/l2/ieee802154/ieee802154.c
++++ b/subsys/net/l2/ieee802154/ieee802154.c
+@@ -373,8 +373,15 @@ static enum net_verdict ieee802154_recv(struct net_if *iface, struct net_pkt *pk
+ 	bool is_broadcast;
+ 	size_t ll_hdr_len;
+ 
+-	/* The IEEE 802.15.4 stack assumes that drivers provide a single-fragment package. */
+-	__ASSERT_NO_MSG(pkt->buffer && pkt->buffer->frags == NULL);
++	/* The IEEE 802.15.4 stack assumes that drivers provide a single-fragment package.
++	 * SUN FSK PHY frames longer than CONFIG_NET_BUF_DATA_SIZE span several
++	 * fragments: this L2 cannot handle them (they exceed IEEE802154_MTU anyway),
++	 * so drop them instead of asserting. Packet sockets (e.g. a bridge to an
++	 * external MAC such as the Nanostack) have already received a copy.
++	 */
++	if (pkt->buffer == NULL || pkt->buffer->frags != NULL) {
++		return NET_DROP;
++	}
+ 
+ 	if (!ieee802154_validate_frame(net_pkt_data(pkt), net_pkt_get_len(pkt), &mpdu)) {
+ 		return NET_DROP;
