@@ -1,26 +1,28 @@
-# Applications de test : Nanostack sur Zephyr
+# Test applications: Nanostack on Zephyr
 
-Applications de démonstration et de validation du module [zephyr-nanostack](https://github.com/Travail-de-Bachelor-Delay-Benoit/zephyr-nanostack), développées dans le cadre du Travail de Bachelor *« Portage de la pile de communication Nanostack (Wi-SUN) sur Zephyr RTOS »* (HEIG-VD, 2025-26, Benoît Delay).
+> **Archived.** This repository is the snapshot of the applications used in the bachelor thesis. Its `west.yml` still fetches the archived [thesis version of the module](https://github.com/Travail-de-Bachelor-Delay-Benoit/zephyr-nanostack). Active development continues at [Karilla/zephyr-nanostack](https://github.com/Karilla/zephyr-nanostack), and [Karilla/zephyr-nanostack-sample](https://github.com/Karilla/zephyr-nanostack-sample) is the starting point for new applications.
 
-| Application | Carte | Pont | Rôle |
+Demonstration and validation applications of the [zephyr-nanostack](https://github.com/Karilla/zephyr-nanostack) module, developed for the bachelor thesis *"Porting the Nanostack (Wi-SUN) communication stack to Zephyr RTOS"* (HEIG-VD, 2025-26, Benoît Delay).
+
+| Application | Board | Bridge | Role |
 |---|---|---|---|
-| `app_ethernet` | `stm32f769i_disco` | Ethernet | Validation filaire : SLAAC, ping6, serveur TCP |
-| `app_border_router` | `cc1352p7_lp` | Radio sub-GHz | Routeur de bordure Wi-SUN, authentificateur EAP-TLS, serveur UDP |
-| `app_device_node` | `cc1352p7_lp` | Radio sub-GHz | Nœud Wi-SUN, supplicant EAP-TLS, client UDP |
+| `app_ethernet` | `stm32f769i_disco` | Ethernet | Wired validation: SLAAC, ping6, TCP server |
+| `app_border_router` | `cc1352p7_lp` | Sub-GHz radio | Wi-SUN border router, EAP-TLS authenticator, UDP server |
+| `app_device_node` | `cc1352p7_lp` | Sub-GHz radio | Wi-SUN node, EAP-TLS supplicant, UDP client |
 
-## État
+## Status
 
-Validé sur le matériel (06.12.2026) :
+Validated on hardware (2026-12-06):
 
-- **Ethernet** : SLAAC, ping6 < 1 ms, serveur TCP.
-- **Wi-SUN**, entre deux LP-CC1352P7-4 :
-  - join complet, de l'état 1/5 à 5/5 (EAP-TLS, 4-way handshake, RPL, enregistrement de l'adresse) ;
-  - UDP dans les deux sens : 32 messages sur 32, aller-retour moyen de 41 ms ;
-  - aucune assertion ni erreur.
+- **Ethernet**: SLAAC, ping6 < 1 ms, TCP server.
+- **Wi-SUN**, between two LP-CC1352P7-4:
+  - full join, from state 1/5 to 5/5 (EAP-TLS, 4-way handshake, RPL, address registration);
+  - UDP both ways: 32/32 datagrams, 41 ms average round trip;
+  - no assertion, no error.
 
-## Mise en place
+## Setup
 
-Ce dépôt est un **manifeste west** : il fixe la version de Zephyr validée, les modules nécessaires et le module `zephyr-nanostack`.
+This repository is a **west manifest**: it pins the validated Zephyr revision, the required modules and the `zephyr-nanostack` module.
 
 ```sh
 west init -m https://github.com/Travail-de-Bachelor-Delay-Benoit/zephyr-first-step --mr master nanostack-ws
@@ -29,105 +31,112 @@ west update
 git -C zephyr apply ../zephyr-first-step/patches/zephyr/*.patch
 ```
 
-Le workspace obtenu :
+Resulting workspace:
 
 ```
 nanostack-ws/
-├── zephyr-first-step/            # ce dépôt (applis + manifeste + patchs)
-├── zephyr/                       # Zephyr ccfd5efa09f, avec les patchs appliqués
+├── zephyr-first-step/            # this repository (apps + manifest + patches)
+├── zephyr/                       # Zephyr ccfd5efa09f, with the patches applied
 └── modules/
-    ├── lib/zephyr-nanostack/     # le module Nanostack
+    ├── lib/zephyr-nanostack/     # the Nanostack module
     ├── hal/ti/, hal/stm32/, ...
     └── crypto/mbedtls-3.6/, ...
 ```
 
-Prérequis : le [Zephyr SDK](https://docs.zephyrproject.org/latest/develop/toolchains/zephyr_sdk.html) (testé avec la 1.0.0), et `west` avec les dépendances Python de Zephyr (`pip install -r zephyr/scripts/requirements.txt`).
+Requirements: the [Zephyr SDK](https://docs.zephyrproject.org/latest/develop/toolchains/zephyr_sdk.html) (tested with 1.0.0), and `west` with the Zephyr Python dependencies (`pip install -r zephyr/scripts/requirements.txt`).
 
-### Patchs Zephyr
+### Zephyr patches
 
-La radio Wi-SUN sur TI CC13xx nécessite des corrections de Zephyr, qui ne sont pas encore intégrées dans Zephyr lui-même :
+The Wi-SUN radio on TI CC13xx needs Zephyr fixes that are not upstream yet:
 
-| Patch | Correction | Sans elle |
+| Patch | Fix | Without it |
 |---|---|---|
-| `0001-boards-ti-common-…` | Le commutateur d'antenne SKY13317 reste piloté par le cœur radio | Aucun chemin vers l'antenne : rien n'est reçu |
-| `0002-drivers-ieee802154-cc13xx_cc26xx_subg-…` | Trames SUN FSK jusqu'à 2047 octets ; entrées de réception rendues au cœur radio quand l'allocation échoue ; canal 0 à 433,92 MHz (voir ci-dessous) | Le join bloque à l'authentification, ou la radio finit par ne plus rien recevoir |
-| `0003-net-l2-ieee802154-…` | Les paquets fragmentés sont rejetés au lieu de déclencher une assertion | Arrêt sur assertion avec `CONFIG_ASSERT=y` |
+| `0001-boards-ti-common-…` | The SKY13317 antenna switch stays under RF core control | No path to the antenna: nothing is received |
+| `0002-drivers-ieee802154-cc13xx_cc26xx_subg-…` | SUN FSK frames up to 2047 bytes; RX entries given back to the RF core when the allocation fails; channel 0 at 433.92 MHz (see below) | The join stops at the authentication, or the radio eventually stops receiving |
+| `0003-net-l2-ieee802154-…` | Fragmented packets are dropped instead of triggering an assertion | Assertion failure with `CONFIG_ASSERT=y` |
 
-**Fréquence** : le port sub-GHz de la **LP-CC1352P7-4** est adapté pour 433 MHz, pas pour 868 MHz. Le patch 0002 place donc le canal 0 à 433,92 MHz (`CC13XX_SUBG_TEST_433MHZ`), ce qui n'est pas une configuration Wi-SUN. Pour une **LP-CC1352P7-1** (868 MHz), supprimer la ligne `#define CC13XX_SUBG_TEST_433MHZ 1` dans le pilote.
+**Frequency**: the sub-GHz port of the **LP-CC1352P7-4** is matched for 433 MHz, not 868 MHz. Patch 0002 therefore puts channel 0 at 433.92 MHz (`CC13XX_SUBG_TEST_433MHZ`), which is not a Wi-SUN configuration. For an **LP-CC1352P7-1** (868 MHz), remove the `#define CC13XX_SUBG_TEST_433MHZ 1` line in the driver.
 
-## Compilation et flash
+## Build and flash
 
-Depuis `nanostack-ws/` :
+From `nanostack-ws/`:
 
 ```sh
 west build -p always -b stm32f769i_disco  zephyr-first-step/app_ethernet      -d build/ethernet
 west build -p always -b cc1352p7_lp       zephyr-first-step/app_border_router -d build/br
 west build -p always -b cc1352p7_lp       zephyr-first-step/app_device_node   -d build/node
 
-west flash -d build/br   --serial <numéro de série de la sonde du routeur de bordure>
-west flash -d build/node --serial <numéro de série de la sonde du nœud>
+west flash -d build/br   --serial <serial number of the border router probe>
+west flash -d build/node --serial <serial number of the node probe>
 ```
 
-Le numéro de série de chaque sonde XDS110 est visible dans `ls /dev/serial/by-id/`. Console série : 115200 bauds.
+The serial number of each XDS110 probe is shown by `ls /dev/serial/by-id/`. Serial console: 115200 baud.
 
-Pour utiliser une autre copie de `zephyr-nanostack` (développement du module), ajouter à la commande `west build` : `-- -DEXTRA_ZEPHYR_MODULES=/chemin/vers/zephyr-nanostack`.
+**OpenOCD**: the OpenOCD shipped with the Zephyr SDK does not recognize the CC1352P7. It expects a CC13x2, and `west flash` fails with `JTAG tap: cc13x2.jrc expected … 0x0bb4102f`. Use a recent OpenOCD built from source, which has the `cc26x2x7` target:
+
+```sh
+west flash -d build/br --serial <probe> \
+    --openocd /path/to/openocd/src/openocd --openocd-search /path/to/openocd/tcl
+```
+
+To use another copy of `zephyr-nanostack` (module development), add `-- -DEXTRA_ZEPHYR_MODULES=/path/to/zephyr-nanostack` to the `west build` command.
 
 ## app_ethernet
 
-Valide la Nanostack au-dessus du pont Ethernet :
+Validates the Nanostack over the Ethernet bridge:
 
-- autoconfiguration IPv6 (SLAAC) et affichage des adresses obtenues ;
-- réponse aux `ping6` ;
-- serveur TCP sur le port **12345**, qui envoie `Compteur: N` toutes les secondes au client connecté.
+- IPv6 autoconfiguration (SLAAC), with the obtained addresses printed;
+- answers to `ping6`;
+- TCP server on port **12345**, which sends `Compteur: N` every second to the connected client.
 
 ```sh
-ping -6 <adresse_ipv6_carte>%<interface>
-nc -6 <adresse_ipv6_carte> 12345
+ping -6 <board_ipv6_address>%<interface>
+nc -6 <board_ipv6_address> 12345
 ```
 
 ## app_border_router
 
-Routeur de bordure Wi-SUN :
+Wi-SUN border router:
 
-- domaine réglementaire EU, mode 1a, **canal 0 fixe**, réseau `Wi-SUN-Network`, PAN ID `0x1234` ;
-- certificats de **test** (`wisun_certificates.h` du module) : racine et certificat serveur ;
-- socket UDP sur le port **12345** : répond `ACK BR: Recu '<message>'` à chaque datagramme.
+- EU regulatory domain, mode 1a, **fixed channel 0**, network `Wi-SUN-Network`, PAN ID `0x1234`;
+- **test** certificates (`wisun_certificates.h` from the module): root and server certificates;
+- UDP socket on port **12345**: answers `ACK BR: Recu '<message>'` to every datagram.
 
 ## app_device_node
 
-Nœud Wi-SUN :
+Wi-SUN node:
 
-- mêmes paramètres radio que le routeur de bordure ; certificats de test : racine et certificat client ;
-- affiche l'état du join (1/5 à 5/5) toutes les 3 s ;
-- une fois connecté, envoie `Ping Unicast #N de Node` en UDP au routeur de bordure toutes les 3 s.
+- same radio settings as the border router; test certificates: root and client certificates;
+- prints the join state (1/5 to 5/5) every 3 s;
+- once connected, sends `Ping Unicast #N de Node` over UDP to the border router every 3 s.
 
-### Scénario de test Wi-SUN
+### Wi-SUN test scenario
 
-1. Flasher les deux cartes, puis les débrancher et les rebrancher pour démarrer sur une alimentation propre.
-2. Sur le nœud, l'état du join progresse :
-   - 1 : découverte ;
-   - 2 : authentification EAP-TLS, qui prend quelques secondes à cause des calculs ECC logiciels ;
-   - 3 : configuration PAN ;
-   - 4 : routage RPL ;
-   - 5 : opérationnel.
+1. Flash both boards, then unplug and replug them to start on a clean power-up.
+2. On the node, the join state progresses:
+   - 1: discovery;
+   - 2: EAP-TLS authentication, which takes a few seconds because of the software ECC computations;
+   - 3: PAN configuration;
+   - 4: RPL routing;
+   - 5: operational.
 
-   Comptez 2 à 4 minutes, à cause des délais aléatoires du protocole.
-3. À l'état 5, le routeur de bordure affiche les datagrammes reçus, et le nœud affiche les réponses `ACK BR`.
+   Allow 2 to 4 minutes, because of the random delays of the protocol.
+3. In state 5, the border router prints the received datagrams and the node prints the `ACK BR` replies.
 
-Les traces de la Nanostack passent par le système de logs de Zephyr (module `nanostack`). Pour plus de détails, ajouter `CONFIG_NANOSTACK_LOG_LEVEL_DBG=y` au `prj.conf`.
+The Nanostack traces go through the Zephyr logging subsystem (`nanostack` module). For more detail, add `CONFIG_NANOSTACK_LOG_LEVEL_DBG=y` to `prj.conf`.
 
-## Empreinte mémoire
+## Memory footprint
 
-Zephyr `ccfd5efa09f` avec les patchs, Zephyr SDK 1.0.0 :
+Zephyr `ccfd5efa09f` with the patches, Zephyr SDK 1.0.0:
 
 | Application | Flash | RAM |
 |---|---|---|
-| `app_ethernet` | 357 Ko | 63 Ko |
-| `app_border_router` | 606 Ko (86 %) | 132 Ko (92 %) |
-| `app_device_node` | 604 Ko (86 %) | 132 Ko (92 %) |
+| `app_ethernet` | 357 KiB | 63 KiB |
+| `app_border_router` | 606 KiB (86 %) | 132 KiB (92 %) |
+| `app_device_node` | 604 KiB (86 %) | 132 KiB (92 %) |
 
 ## Limitations
 
-- **Canal unique, pas de saut de fréquence** : le réseau n'est pas conforme à Wi-SUN FAN.
-- **Certificats de test publics** : ils ne doivent jamais être utilisés en production.
-- Voir le README de [zephyr-nanostack](https://github.com/Travail-de-Bachelor-Delay-Benoit/zephyr-nanostack) pour les autres limitations du port.
+- **Single channel, no frequency hopping**: the network is not Wi-SUN FAN compliant.
+- **Public test certificates**: never use them in production.
+- See the [zephyr-nanostack](https://github.com/Karilla/zephyr-nanostack) README for the other limitations of the port.
